@@ -1,0 +1,24 @@
+{
+  "name": "enterprise-text-to-sql-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/app.js",
+    "create-admin": "node src/scripts/create-admin.js",
+    "test": "node --import ./src/test-setup.js --test ./test/app.test.js ./test/csrf.test.js ./test/permissions.test.js ./test/sql-validator.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "node-sql-parser": "^5.3.8",
+    "pg": "^8.13.1"
+  }
+}

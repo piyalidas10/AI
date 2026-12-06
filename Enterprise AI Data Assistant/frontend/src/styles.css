@@ -1,0 +1,181 @@
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  min-height: 100%;
+  background: #f7f8fb;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+textarea {
+  font-family: inherit;
+}
+
+app-root .role-badge {
+  padding: 0.3rem 0.5rem;
+  border-radius: 999px;
+  background: #f0efff;
+  color: #5b56b5;
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+app-root .text-button {
+  padding: 0.35rem 0.55rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: #5662c5;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+app-root .text-button:hover:not(:disabled) {
+  background: #f1f2ff;
+}
+
+app-root .text-button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+app-root .compact-content,
+app-root .login-content {
+  max-width: 560px;
+  padding-top: clamp(4rem, 12vh, 8rem);
+}
+
+app-root .loading-note,
+app-root .login-note {
+  color: #747d91;
+  font-size: 0.82rem;
+}
+
+app-root .login-card h1 {
+  margin-top: 0.8rem;
+}
+
+app-root .login-form {
+  display: grid;
+  gap: 0.7rem;
+  margin-top: 1.6rem;
+}
+
+app-root .login-form label,
+app-root .user-form label {
+  color: #515c72;
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+app-root .login-form input,
+app-root .user-form input,
+app-root .user-form select,
+app-root td select {
+  min-height: 2.65rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #dfe2eb;
+  border-radius: 0.55rem;
+  background: #fff;
+  color: #222b42;
+  font: inherit;
+  font-size: 0.83rem;
+}
+
+app-root .login-form input:focus,
+app-root .user-form input:focus,
+app-root .user-form select:focus,
+app-root td select:focus {
+  border-color: #737de1;
+  outline: 3px solid rgb(102 115 220 / 13%);
+}
+
+app-root .login-form .primary-button {
+  margin-top: 0.45rem;
+}
+
+app-root .login-note {
+  margin: 1.2rem 0 0;
+}
+
+app-root .user-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 0.75rem;
+  margin-bottom: 1.2rem;
+}
+
+app-root .user-form .primary-button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+app-root .admin-message {
+  margin: 0 0 1rem;
+  color: #277653;
+  font-size: 0.8rem;
+}
+
+app-root .permission-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+app-root .permission-form {
+  display: grid;
+  gap: 0.7rem;
+  padding: 1rem;
+  border: 1px solid #eceef3;
+  border-radius: 0.65rem;
+}
+
+app-root .permission-form h3 {
+  margin: 0;
+  color: #313b54;
+  font-size: 0.85rem;
+}
+
+app-root .permission-option {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: #515c72;
+  font-size: 0.76rem;
+}
+
+app-root .permission-form .primary-button {
+  justify-self: start;
+}
+
+@media (max-width: 600px) {
+  app-root .topbar-meta > span:first-child {
+    max-width: 9rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  app-root .user-form {
+    grid-template-columns: 1fr;
+  }
+
+  app-root .permission-grid {
+    grid-template-columns: 1fr;
+  }
+}

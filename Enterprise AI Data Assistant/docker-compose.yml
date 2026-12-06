@@ -1,0 +1,176 @@
+
+services:
+
+  # ---------------------------------------
+  # 1. NGINX - Reverse Proxy
+  # ---------------------------------------
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    container_name: textsql-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - textsql-network
+
+  # ---------------------------------------
+  # 2. Angular Frontend
+  # ---------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: textsql-frontend
+    restart: unless-stopped
+    expose:
+      - "4200"
+    depends_on:
+      - backend
+    networks:
+      - textsql-network
+
+  # ---------------------------------------
+  # 3. Node.js + Express Backend
+  # ---------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: textsql-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      TRUST_PROXY: 1
+
+      # Ollama
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: phi3
+
+      # PostgreSQL
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: text_to_sql_demo
+      DB_USER: textsql_reader
+      DB_PASSWORD: ${DB_READER_PASSWORD}
+      DB_APP_HOST: postgres
+      DB_APP_PORT: 5432
+      DB_APP_NAME: text_to_sql_demo
+      DB_APP_USER: textsql_app
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD}
+      DB_SCHEMA: banking_demo
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ISSUER: enterprise-ai-data-assistant
+      JWT_AUDIENCE: enterprise-ai-data-assistant
+      JWT_COOKIE_SECURE: "false"
+
+    expose:
+      - "3000"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      model-init:
+        condition: service_completed_successfully
+
+    networks:
+      - textsql-network
+
+  # ---------------------------------------
+  # 4. PostgreSQL Database
+  # ---------------------------------------
+  postgres:
+    image: postgres:16
+    container_name: textsql-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: text_to_sql_demo
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD}
+
+    expose:
+      - "5432"
+
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U postgres -d text_to_sql_demo
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+    networks:
+      - textsql-network
+
+  # ---------------------------------------
+  # 5. Ollama - Local LLM
+  # ---------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: textsql-ollama
+    restart: unless-stopped
+
+    expose:
+      - "11434"
+
+    volumes:
+      - ollama-data:/root/.ollama
+
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+    networks:
+      - textsql-network
+
+  # ---------------------------------------
+  # 6. Download Phi-3 Model
+  # ---------------------------------------
+  model-init:
+    image: ollama/ollama:latest
+    container_name: textsql-model-init
+
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "ollama pull phi3 && echo 'Phi-3 model ready'"
+
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+
+    restart: "no"
+
+    networks:
+      - textsql-network
+
+
+# ---------------------------------------
+# Docker Volumes
+# ---------------------------------------
+volumes:
+  postgres-data:
+  ollama-data:
+
+
+# ---------------------------------------
+# Docker Network
+# ---------------------------------------
+networks:
+  textsql-network:
+    driver: bridge

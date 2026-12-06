@@ -1,0 +1,355 @@
+<div class="workspace">
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Enterprise AI Data Assistant home">
+      <span class="brand-mark" aria-hidden="true">A</span>
+      <span>Enterprise <strong>AI</strong></span>
+    </a>
+    @if (currentUser(); as user) {
+      <div class="topbar-meta">
+        <span>{{ user.email }}</span>
+        <span class="role-badge">{{ user.role }}</span>
+        <button class="text-button" type="button" (click)="logout()">Sign out</button>
+      </div>
+    }
+  </header>
+
+  @if (isRestoringSession()) {
+    <main class="content compact-content">
+      <p class="loading-note">Checking your session…</p>
+    </main>
+  } @else if (!currentUser()) {
+    <main class="content login-content">
+      <section class="query-card login-card" aria-labelledby="login-title">
+        <p class="eyebrow">SECURE WORKSPACE</p>
+        <h1 id="login-title">Sign in to your data.</h1>
+        <p class="intro-copy">Use your assigned email and password to continue.</p>
+        <form class="login-form" (ngSubmit)="login()">
+          <label for="login-email">Email address</label>
+          <input
+            id="login-email"
+            name="email"
+            type="email"
+            autocomplete="username"
+            required
+            [(ngModel)]="loginEmail"
+          >
+          <label for="login-password">Password</label>
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+            [(ngModel)]="loginPassword"
+          >
+          @if (loginError()) {
+            <div class="error-banner" role="alert">{{ loginError() }}</div>
+          }
+          <button class="primary-button" type="submit" [disabled]="isLoggingIn()">
+            @if (isLoggingIn()) { Signing in… } @else { Sign in }
+          </button>
+        </form>
+        <p class="login-note">Accounts are provisioned by an administrator. Self-registration is disabled.</p>
+      </section>
+    </main>
+  } @else {
+    <main class="content">
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">DATA WORKSPACE <span>·</span> NATURAL LANGUAGE QUERY</p>
+        <h1 id="page-title">Ask your data a question.</h1>
+        <p class="intro-copy">
+          Explore approved PostgreSQL data with plain language. Review generated SQL
+          before a permitted, read-only execution.
+        </p>
+      </section>
+
+      <section class="query-card" aria-labelledby="query-title">
+        <div class="section-heading">
+          <div>
+            <span class="step-label">01 / YOUR QUESTION</span>
+            <h2 id="query-title">What would you like to know?</h2>
+          </div>
+          <span class="model-badge"><span aria-hidden="true">✦</span> Phi-3 Mini</span>
+        </div>
+
+        <label class="sr-only" for="question">Ask your database a question</label>
+        <textarea
+          id="question"
+          name="question"
+          [ngModel]="question"
+          (ngModelChange)="onQuestionChange($event)"
+          (keydown.control.enter)="generateSQL()"
+          (keydown.meta.enter)="generateSQL()"
+          placeholder="For example: Show the top 10 customers from Kolkata with a balance over ₹50,000"
+          rows="4"
+        ></textarea>
+
+        <div class="query-footer">
+          <span class="keyboard-hint">Review the SQL preview before execution <span>·</span> Ctrl + Enter to generate</span>
+          <button class="primary-button" type="button" (click)="generateSQL()" [disabled]="isGenerating() || !question.trim() || !canGenerate()">
+            @if (isGenerating()) {
+              <span class="spinner" aria-hidden="true"></span>
+              Generating…
+            } @else {
+              Generate SQL
+              <span aria-hidden="true">→</span>
+            }
+          </button>
+        </div>
+
+        @if (!canGenerate()) {
+          <p class="review-note">Your role does not currently have permission to generate SQL previews.</p>
+        }
+
+        <div class="suggestions" aria-label="Example questions">
+          <span>Try asking</span>
+          <button type="button" (click)="useExample('Show the top 10 customers from Kolkata with a balance over 50000')">High-balance customers</button>
+          <button type="button" (click)="useExample('How many accounts have a balance above 50000?')">High-balance accounts</button>
+          <button type="button" (click)="useExample('List account balances by city')">Balances by city</button>
+        </div>
+      </section>
+
+      @if (errorMessage()) {
+        <div class="error-banner" role="alert">
+          <span class="error-icon" aria-hidden="true">!</span>
+          <span>{{ errorMessage() }}</span>
+        </div>
+      }
+
+      @if (generatedSql()) {
+        <section class="result-card" aria-labelledby="sql-title">
+          <div class="section-heading result-heading">
+            <div>
+              <span class="step-label">02 / REVIEW BEFORE RUNNING</span>
+              <h2 id="sql-title">Generated SQL</h2>
+            </div>
+            <span class="safe-badge"><span aria-hidden="true">✓</span> Validated preview</span>
+          </div>
+          <pre class="sql-block"><code>{{ generatedSql() }}</code></pre>
+          <div class="execute-row">
+            @if (canExecute()) {
+              <span class="review-note">This server-held query expires {{ expiresInSeconds() }} seconds after generation and can run once.</span>
+              <button class="primary-button" type="button" (click)="executeSQL()" [disabled]="isExecuting()">
+                @if (isExecuting()) {
+                  <span class="spinner" aria-hidden="true"></span>
+                  Running…
+                } @else {
+                  Run query
+                  <span aria-hidden="true">→</span>
+                }
+              </button>
+            } @else {
+              <span class="review-note">Your role does not currently have permission to execute queries.</span>
+            }
+          </div>
+        </section>
+      }
+
+      @if (result(); as queryResult) {
+        <section class="result-card data-card" aria-labelledby="data-title">
+          <div class="section-heading result-heading">
+            <div>
+              <span class="step-label">03 / QUERY OUTPUT</span>
+              <h2 id="data-title">Results</h2>
+            </div>
+            <div class="result-metrics">
+              <span><strong>{{ queryResult.rowCount }}</strong> rows</span>
+              <span><strong>{{ queryResult.executionMs }}</strong> ms</span>
+            </div>
+          </div>
+          @if (queryResult.columns.length && queryResult.rows.length) {
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    @for (column of queryResult.columns; track column) {
+                      <th scope="col">{{ column }}</th>
+                    }
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of queryResult.rows; track $index) {
+                    <tr>
+                      @for (column of queryResult.columns; track column) {
+                        <td>{{ formatValue(row[column]) }}</td>
+                      }
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="empty-results">The query completed successfully and returned no rows.</p>
+          }
+          @if (queryResult.truncated) {
+            <p class="truncated-note">Results are limited to the first 100 rows.</p>
+          }
+        </section>
+      }
+
+      @if (canViewHistory()) {
+      <section class="result-card history-card" aria-labelledby="history-title">
+        <div class="section-heading result-heading">
+          <div>
+            <span class="step-label">QUERY HISTORY</span>
+            <h2 id="history-title">Your recent activity</h2>
+          </div>
+          <button class="text-button" type="button" (click)="loadHistory()" [disabled]="isLoadingHistory()">Refresh</button>
+        </div>
+        @if (history().length) {
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  @if (isAdmin()) { <th scope="col">User</th> }
+                  <th scope="col">Question</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Rows</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (entry of history(); track entry.audit_id) {
+                  <tr>
+                    <td>{{ entry.created_at }}</td>
+                    @if (isAdmin()) { <td>{{ entry.email || 'Unknown' }}</td> }
+                    <td>{{ entry.question || '—' }}</td>
+                    <td>{{ entry.execution_status }}</td>
+                    <td>{{ entry.returned_rows ?? '—' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        } @else {
+          <p class="empty-results">No query activity has been recorded yet.</p>
+        }
+      </section>
+      }
+
+      @if (isAdmin()) {
+        <section class="result-card admin-card" aria-labelledby="admin-title">
+          <div class="section-heading result-heading">
+            <div>
+              <span class="step-label">ADMINISTRATION</span>
+              <h2 id="admin-title">Manage users</h2>
+            </div>
+            <button class="text-button" type="button" (click)="loadAdminData()">Refresh</button>
+          </div>
+
+          <form class="user-form" (ngSubmit)="createUser()">
+            <label for="new-user-email">Email</label>
+            <input id="new-user-email" name="newUserEmail" type="email" required [(ngModel)]="createEmail">
+            <label for="new-user-password">Temporary password</label>
+            <input id="new-user-password" name="newUserPassword" type="password" minlength="12" maxlength="72" required [(ngModel)]="createPassword">
+            <label for="new-user-role">Role</label>
+            <select id="new-user-role" name="newUserRole" [(ngModel)]="createRole">
+              <option value="ANALYST">Analyst</option>
+              <option value="VIEWER">Viewer</option>
+              <option value="ADMIN">Admin</option>
+            </select>
+            <button class="primary-button" type="submit" [disabled]="isCreatingUser()">
+              @if (isCreatingUser()) { Creating… } @else { Create user }
+            </button>
+          </form>
+
+          @if (adminMessage()) {
+            <p class="admin-message" role="status">{{ adminMessage() }}</p>
+          }
+
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Action</th></tr>
+              </thead>
+              <tbody>
+                @for (user of users(); track user.userId) {
+                  <tr>
+                    <td>{{ user.email }}</td>
+                    <td>
+                      <select [ngModel]="user.role" [name]="'role-' + user.userId" (ngModelChange)="onUserRoleChange(user, $event)">
+                        <option value="ADMIN">Admin</option>
+                        <option value="ANALYST">Analyst</option>
+                        <option value="VIEWER">Viewer</option>
+                      </select>
+                    </td>
+                    <td>{{ user.is_active ? 'Active' : 'Disabled' }}</td>
+                    <td>
+                      <button class="text-button" type="button" (click)="setUserActive(user, !user.is_active)">
+                        @if (user.is_active) { Disable } @else { Enable }
+                      </button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="result-card admin-card" aria-labelledby="permissions-title">
+          <div class="section-heading result-heading">
+            <div>
+              <span class="step-label">ADMINISTRATION</span>
+              <h2 id="permissions-title">Role permissions</h2>
+            </div>
+          </div>
+          <p class="review-note">Admin permissions are fixed. Analyst and Viewer permissions can be restricted within their role's allowed capabilities.</p>
+          <div class="permission-grid">
+            @for (rolePermission of rolePermissions(); track rolePermission.role) {
+              <form class="permission-form" (ngSubmit)="saveRolePermissions(rolePermission.role)">
+                <h3>{{ rolePermission.role }}</h3>
+                @for (permission of rolePermission.permissions; track permission.permission) {
+                  <label class="permission-option">
+                    <input
+                      type="checkbox"
+                      [checked]="permission.enabled"
+                      (change)="onRolePermissionToggle(rolePermission.role, permission.permission, $event)"
+                    >
+                    {{ permissionLabels[permission.permission] || permission.permission }}
+                  </label>
+                }
+                <button class="primary-button" type="submit">Save {{ rolePermission.role }} permissions</button>
+              </form>
+            }
+          </div>
+        </section>
+
+        <section class="result-card admin-card" aria-labelledby="audit-title">
+          <div class="section-heading result-heading">
+            <div>
+              <span class="step-label">ADMINISTRATION</span>
+              <h2 id="audit-title">Audit activity</h2>
+            </div>
+          </div>
+          @if (auditEntries().length) {
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr><th scope="col">Date</th><th scope="col">User</th><th scope="col">Question</th><th scope="col">Validation</th><th scope="col">Execution</th></tr>
+                </thead>
+                <tbody>
+                  @for (entry of auditEntries(); track entry.audit_id) {
+                    <tr>
+                      <td>{{ entry.created_at }}</td>
+                      <td>{{ entry.email || 'Unknown' }}</td>
+                      <td>{{ entry.question || '—' }}</td>
+                      <td>{{ entry.validation_status }}</td>
+                      <td>{{ entry.execution_status }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="empty-results">No audit activity has been recorded yet.</p>
+          }
+        </section>
+      }
+
+      <footer class="page-footer">
+        <span><span class="footer-lock" aria-hidden="true">◇</span> Your data stays within your environment</span>
+        <span>Server-side authorization and SQL validation are enforced</span>
+      </footer>
+    </main>
+  }
+</div>
