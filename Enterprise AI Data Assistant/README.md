@@ -56,6 +56,117 @@ http://localhost
 4. The PostgreSQL initialization scripts execute only when the database volume is initialized for the first time. Changing .env later does not automatically change an existing database user's password.
 5. model-init downloads Phi-3 when the model is not already available in the persistent Ollama volume.
 
+## It includes:
+
+- Two Docker networks: private application network and outbound egress network.
+- `internal: true` for private network isolation.
+- NGINX as the only published application entry point.
+- PostgreSQL with persistent storage and health checks.
+- Ollama with persistent model storage.
+- One-time Phi-3 model download.
+- Separate database credentials for read-only queries and application/audit operations.
+- Service startup dependencies.
+
+**Network design:** PostgreSQL, Angular, and Node.js stay on the private network. Ollama and model-init also join the egress network so they can download models.
+
+## Important network behavior
+
+| Container  | Private network | Egress network | Internet |
+| ---------- | --------------- | -------------- | -------- |
+| NGINX      | Yes             | No             | No       |
+| Angular    | Yes             | No             | No       |
+| Node.js    | Yes             | No             | No       |
+| PostgreSQL | Yes             | No             | No       |
+| Ollama     | Yes             | Yes            | Yes      |
+| Model-init | Yes             | Yes            | Yes      |
+
+A few important details:
+
+1. `internal: true` isolates the private network from external connectivity.
+2. Ollama joins both networks so Node.js can access its API while Ollama can also access the internet.
+3. PostgreSQL has no published host port such as `5432:5432`.
+4. Only NGINX publishes a host port (`80:80`).
+5. `expose` documents internal container ports; it does not itself enforce access restrictions.
+
+**One production security note:** This is network segmentation, not a complete outbound firewall. Ollama and model-init have egress through their shared bridge network. If you need strict production egress control, implement firewall or egress-proxy policies separately. Also, `JWT_COOKIE_SECURE` should become `true` when you configure HTTPS.
+
+**Important:** Your PostgreSQL initialization scripts must create `textsql_reader` with SELECT-only permissions and `textsql_app` with only the permissions needed for application/audit operations. The environment variables alone do not create these roles. Also, PostgreSQL initialization scripts run automatically only when the data directory is first initialized.
+
+For your local 16 GB RAM setup, this is a reasonable starting architecture without adding Redis, Kafka, or extra worker containers.
+
+## Database
+I recommend this updated structure:
+
+```
+database/
+└── init/
+    ├── 01-schema.sql
+    ├── 02-sample-data.sql
+    └── 03-create-roles.sh
+```
+
+### **Execution order**
+
+| File                 | Responsibility                                                       |
+| -------------------- | -------------------------------------------------------------------- |
+| `01-schema.sql`      | Create `banking_demo` schema and all tables, including `query_audit` |
+| `02-sample-data.sql` | Insert sample customers, accounts and transactions                   |
+| `03-create-roles.sh` | Create `textsql_reader` and `textsql_app`, then grant permissions    |
+
+### Create this file:
+```
+database/init/03-create-roles.sh
+```
+It creates two PostgreSQL users:
+- textsql_reader: SELECT-only access to banking tables.
+- textsql_app: INSERT and SELECT access to the audit table.
+
+1. `01-schema.sql` creates all four tables: `customers`, `accounts`, `transactions`, and `query_audit`.
+2. The tables are owned by PostgreSQL's initialization superuser.
+3. `query_audit` exists before this script executes.
+4. The audit table's sequence permissions may be narrowed further once its actual sequence structure is known.
+
+### **Run**
+
+```
+docker compose up -d --build
+```
+
+Check the logs:
+
+```
+docker compose logs postgres
+```
+
+Verify the users:
+
+```
+docker exec -it textsql-postgres \
+  psql -U postgres -d text_to_sql_demo -c "\du"
+```
+
+**Important:** This script runs only during the first initialization of an empty PostgreSQL data volume. If your database volume already exists, creating this file will not automatically execute it. You will need to run the script manually or apply the equivalent SQL migrations.
+
+Also, keep `textsql_reader` exclusively for LLM-generated SQL execution. Do not let the LLM access PostgreSQL credentials directly.
+
+### **Update your&#x20;**`docker-compose.yml`
+
+Keep this volume configuration unchanged:
+
+```
+volumes:
+  - postgres-data:/var/lib/postgresql/data
+  - ./database/init:/docker-entrypoint-initdb.d:ro
+```
+
+PostgreSQL will execute the three files alphabetically during first-time database initialization.
+
+### **One important detail**
+
+Your `03-create-roles.sh` must run after `02-sample-data.sql`, because the `query_audit` table must already exist before granting permissions.
+
+Also, the role script assumes the tables are owned by `postgres`.
+
 ## Architecture
 
 <img src="./imgs/Enterprise AI Data Assistant Architecture.png" />
