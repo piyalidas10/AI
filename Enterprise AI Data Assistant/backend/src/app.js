@@ -43,13 +43,23 @@ app.use(express.json({ limit: '20kb', strict: true }));
  */
 app.get('/api/health', async (req, res) => {
   try {
-    await Promise.all([pool.query('SELECT 1'), appPool.query('SELECT 1')]);
-    res.json({ status: 'UP', database: 'CONNECTED', model: config.model });
+    await Promise.all([
+      pool.query('SELECT 1'),
+      appPool.query('SELECT 1')
+    ]);
+
+    res.json({
+      status: 'UP',
+      database: 'CONNECTED',
+      model: config.model
+    });
+
   } catch (error) {
     logger.error('Health check could not reach PostgreSQL', {
       requestId: req.requestId,
       message: error.message || error.code || error.name || 'Unknown database error',
     });
+
     res.status(503).json({
       status: 'DOWN',
       database: 'DISCONNECTED',

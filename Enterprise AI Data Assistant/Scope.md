@@ -213,3 +213,32 @@ My suggested implementation order is:
 6. Test the complete application using all three roles.
 
 This will give you a strong portfolio project demonstrating Angular, Node.js, authentication, authorization, LLM integration, SQL security, PostgreSQL and Docker.
+
+## System Architecture Overview
+
+| Layer | Components | Responsibility |
+| --- | --- | --- |
+| **Entry** | NGINX | Reverse proxy, SSL termination |
+| **Presentation** | Angular | Dashboard |
+| **Application** | Node.js + Express | API, authentication, orchestration |
+| **AI** | Ollama + Phi-3 | Natural language to SQL |
+| **Database** | PostgreSQL | Customer, account, transaction data |
+| **Security** | JWT, RBAC, SQL parser | Authentication and query validation |
+| **Storage** | Docker volumes | Persistent database and model storage |
+| **Networking** | Private + Egress | Network isolation and outbound connectivity |
+| **Monitoring** | Logging, Prometheus, Grafana | Observability |
+| **Backup** | pg_dump | Database recovery |
+
+## Docker
+
+| **Security feature** | **Purpose** |
+| --- | --- |
+| **Docker secrets** | Protect database passwords and JWT secrets |
+| **`read_only: true`** | Restrict container filesystem writes where practical |
+| **`no-new-privileges:true`** | Prevent processes from gaining additional privileges |
+| **`cap_drop: [ALL]`** | Remove unnecessary Linux capabilities |
+| **Non-root user** | Run application processes without root privileges |
+| **Rate limiting** | Protect APIs from excessive requests |
+| **CORS policy** | Restrict browser origins |
+| **SQL query timeout** | Prevent expensive queries from running indefinitely |
+| **SQL allowlist** | Restrict generated SQL to approved operations |
