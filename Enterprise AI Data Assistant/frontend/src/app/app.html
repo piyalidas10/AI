@@ -128,7 +128,7 @@
           <pre class="sql-block"><code>{{ generatedSql() }}</code></pre>
           <div class="execute-row">
             @if (canExecute()) {
-              <span class="review-note">This server-held query expires {{ expiresInSeconds() }} seconds after generation and can run once.</span>
+              <span class="review-note">This server-held query expires at {{ expiresAt() | date:'mediumTime' }} and can run once.</span>
               <button class="primary-button" type="button" (click)="executeSQL()" [disabled]="isExecuting()">
                 @if (isExecuting()) {
                   <span class="spinner" aria-hidden="true"></span>

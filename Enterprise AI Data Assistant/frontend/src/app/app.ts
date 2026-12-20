@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -8,7 +9,7 @@ import { QueryResult } from './models/query.model';
 import { QueryService } from './query.service';
 
 @Component({
-  imports: [FormsModule],
+  imports: [DatePipe, FormsModule],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',
@@ -39,7 +40,7 @@ export class App {
   errorMessage = signal('');
   loginError = signal('');
   adminMessage = signal('');
-  expiresInSeconds = signal<number | null>(null);
+  expiresAt = signal<string | null>(null);
   readonly permissionLabels: Record<string, string> = {
     'query:generate': 'Generate SQL previews',
     'query:execute': 'Execute approved queries',
@@ -118,7 +119,7 @@ export class App {
     this.requestId.set('');
     this.generatedSql.set('');
     this.result.set(null);
-    this.expiresInSeconds.set(null);
+    this.expiresAt.set(null);
     this.errorMessage.set('');
   }
 
@@ -133,13 +134,13 @@ export class App {
     this.generatedSql.set('');
     this.requestId.set('');
     this.result.set(null);
-    this.expiresInSeconds.set(null);
+    this.expiresAt.set(null);
 
     this.queryService.generate(question).subscribe({
       next: (response) => {
         this.requestId.set(response.requestId);
-        this.generatedSql.set(response.sql);
-        this.expiresInSeconds.set(response.expiresInSeconds);
+        this.generatedSql.set(response.sqlPreview);
+        this.expiresAt.set(response.expiresAt);
         this.isGenerating.set(false);
       },
       error: (error: unknown) => {

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { Router } from 'express';
-import { config } from '../config.js';
 import { requireCsrf } from '../middleware/csrf.middleware.js';
 import { hasPermission, requireAnyPermission, requirePermission } from '../middleware/permissions.middleware.js';
 import { saveAudit } from '../services/audit.service.js';
@@ -32,7 +31,7 @@ async function writeAudit(data, requestId) {
 }
 
 /**
- * @route POST /api/generate
+ * @route POST /api/query/generate
  * @desc Generate SQL from a natural language question and store it for execution
  * @access Requires 'query:generate' permission and CSRF token
  */
@@ -48,15 +47,15 @@ router.post('/generate', requirePermission('query:generate'), requireCsrf, async
       throw new AppError(400, 'Question must contain 1–1000 characters', 'INVALID_QUESTION');
     }
 
-    const schema = await getDatabaseSchema();
+    const schema = await getDatabaseSchema(req.user.role);
     const generatedSql = await generateSQL(question, schema);
     if (!generatedSql || generatedSql.toUpperCase() === 'CANNOT_ANSWER') {
       throw new AppError(422, 'Question cannot be answered from this schema', 'QUESTION_NOT_ANSWERABLE');
     }
 
-    sql = validateSQL(generatedSql);
+    sql = validateSQL(generatedSql, req.user.role);
     validationStatus = 'APPROVED';
-    await storeQueryRequest({
+    const expiresAt = await storeQueryRequest({
       requestId,
       userId: req.user.userId,
       question,
@@ -73,8 +72,9 @@ router.post('/generate', requirePermission('query:generate'), requireCsrf, async
     }, requestId);
     res.json({
       requestId,
-      sql,
-      expiresInSeconds: config.queryRequestTtlMinutes * 60,
+      sqlPreview: sql,
+      status: 'READY_FOR_REVIEW',
+      expiresAt: expiresAt.toISOString(),
     });
   } catch (error) {
     try {
@@ -97,8 +97,8 @@ router.post('/generate', requirePermission('query:generate'), requireCsrf, async
 });
 
 /**
- * @route POST /api/execute
- * @desc Execute a previously generated SQL query and return the results
+ * @route POST /api/query/execute
+ * @desc Execute a stored query by request ID only; the request body must not carry SQL
  * @access Requires 'query:execute' permission and CSRF token
  */
 router.post('/execute', requireCsrf, async (req, res, next) => {
@@ -115,6 +115,9 @@ router.post('/execute', requireCsrf, async (req, res, next) => {
   try {
     if (!uuidPattern.test(suppliedId)) {
       throw new AppError(400, 'A valid request ID is required', 'INVALID_REQUEST_ID');
+    }
+    if (req.body && Object.hasOwn(req.body, 'sql')) {
+      throw new AppError(400, 'SQL must not be submitted for execution', 'SQL_NOT_ACCEPTED');
     }
     if (!await hasPermission(req.user.role, 'query:execute')) {
       executionStatus = 'ROLE_DENIED';
@@ -142,7 +145,7 @@ router.post('/execute', requireCsrf, async (req, res, next) => {
       throw new AppError(400, 'The stored query is not approved', 'SQL_NOT_APPROVED');
     }
 
-    sql = validateSQL(sql);
+    sql = validateSQL(sql, req.user.role);
     validationStatus = 'APPROVED';
     const result = await executeQuery(sql);
     executionStatus = 'SUCCESS';
@@ -208,7 +211,7 @@ router.post('/execute', requireCsrf, async (req, res, next) => {
 });
 
 /**
- * @route GET /api/history
+ * @route GET /api/query/history
  * @desc Retrieve the query history for the authenticated user or all users if permitted
  * @access Requires 'history:own' or 'history:all' permission
  */

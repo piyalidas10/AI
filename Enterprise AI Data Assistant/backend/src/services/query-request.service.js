@@ -19,18 +19,21 @@ export async function cleanupQueryRequests() {
 /**
  * storeQueryRequest saves a new query request in the database with the provided details, setting its status to 'PENDING' and calculating its expiration time based on the configured TTL.
  * @param {Object} params - The parameters for the query request.
- * @param {string} params.requestId - The unique identifier for the query request. 
+ * @param {string} params.requestId - The unique identifier for the query request.
+ * @returns {Promise<Date>} A promise that resolves with the request's expiry timestamp.
  */
 export async function storeQueryRequest({ requestId, userId, question, sql }) {
   await cleanupQueryRequests();
-  await appPool.query(
+  const result = await appPool.query(
     `INSERT INTO app.query_requests
        (request_id, user_id, question, generated_sql, validation_status, status, expires_at)
      VALUES
        ($1, $2, $3, $4, 'APPROVED', 'PENDING',
-        NOW() + ($5 * INTERVAL '1 minute'))`,
+        NOW() + ($5 * INTERVAL '1 minute'))
+     RETURNING expires_at`,
     [requestId, userId, question, sql, config.queryRequestTtlMinutes],
   );
+  return result.rows[0].expires_at;
 }
 
 /**

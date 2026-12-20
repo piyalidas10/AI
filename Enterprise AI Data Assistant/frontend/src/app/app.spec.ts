@@ -63,8 +63,9 @@ describe('App', () => {
     app.generateSQL();
     httpTesting.expectOne('/api/query/generate').flush({
       requestId: 'request-1',
-      sql: 'SELECT city, balance FROM banking_demo.accounts;',
-      expiresInSeconds: 600,
+      sqlPreview: 'SELECT city, balance FROM banking_demo.accounts;',
+      status: 'READY_FOR_REVIEW',
+      expiresAt: '2026-12-11T17:00:00Z',
     });
     await fixture.whenStable();
     fixture.detectChanges();

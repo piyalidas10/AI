@@ -1,20 +1,10 @@
 import parserPackage from 'node-sql-parser';
 import { config } from '../config.js';
 import { AppError } from '../utils/app-error.js';
+import { getAllowedColumns } from './data-policy.service.js';
 
 const { Parser } = parserPackage;
 const parser = new Parser();
-const allowedColumns = new Map([
-  ['customers', new Set(['customer_id', 'customer_name', 'city', 'status'])],
-  ['accounts', new Set(['account_id', 'customer_id', 'account_type', 'balance'])],
-  ['transactions', new Set([
-    'transaction_id',
-    'account_id',
-    'amount',
-    'transaction_type',
-    'transaction_date',
-  ])],
-]);
 const allowedFunctions = new Set([
   'abs',
   'avg',
@@ -84,7 +74,7 @@ function inspectAst(node, root = true, countStarContext = false, state = { hasCo
   return state;
 }
 
-function validateColumns(sql, tables, ast) {
+function validateColumns(sql, tables, ast, allowedColumns) {
   let columns;
   try {
     columns = parser.columnList(sql, { database: 'PostgreSQL' });
@@ -118,7 +108,14 @@ function validateColumns(sql, tables, ast) {
   }
 }
 
-export function validateSQL(rawSQL) {
+/**
+ * validateSQL parses and validates SQL against the data-scope policy of the given role.
+ * @param {string} rawSQL - The SQL text to validate.
+ * @param {string} role - The authenticated user's role.
+ * @returns {string} The normalized, approved SQL.
+ */
+export function validateSQL(rawSQL, role) {
+  const allowedColumns = getAllowedColumns(role);
   if (typeof rawSQL !== 'string') {
     throw new AppError(400, 'SQL must be a string', 'INVALID_SQL');
   }
@@ -160,6 +157,6 @@ export function validateSQL(rawSQL) {
     }
   }
 
-  validateColumns(sql, tables, statement);
+  validateColumns(sql, tables, statement, allowedColumns);
   return sql.replace(/;+\s*$/, '');
 }

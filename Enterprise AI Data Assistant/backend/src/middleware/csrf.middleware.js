@@ -26,6 +26,15 @@ export function issueCsrfToken() {
   return `${nonce}.${signature(nonce)}`;
 }
 
+/**
+ * Why SameSite=Strict is suitable ?
+ * NGINX exposes the frontend and backend through one origin, your browser-side API requests remain same-origin.
+ * One browser-facing entry point
+ * 
+ * You don't need SameSite=None just because Angular and Node.js run in separate containers. 
+ * Remember: Docker containers being separate does not mean browser origins are separate.
+ * 
+ */
 export function csrfCookieOptions() {
   return {
     httpOnly: false,

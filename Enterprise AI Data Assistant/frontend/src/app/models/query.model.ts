@@ -1,7 +1,8 @@
 export interface GenerateResponse {
   requestId: string;
-  sql: string;
-  expiresInSeconds: number;
+  sqlPreview: string;
+  status: 'READY_FOR_REVIEW';
+  expiresAt: string;
 }
 
 export interface QueryResult {

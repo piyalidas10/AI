@@ -1968,6 +1968,45 @@ Do not implement Google login, SSO, MFA or multiple authentication providers in 
 
 The Admin role has the combined application permissions shown above. The Analyst can generate and execute approved queries. The Viewer can generate SQL previews and view their own history or results explicitly shared with them, but cannot execute queries. Do not imply that a Viewer can see fresh query results unless a permitted execution or sharing workflow exists.
 
+#### **Recommended role definitions**
+
+**1. Admin — Application administrator**
+
+The Admin manages the application rather than performing unrestricted database administration. Responsibilities and permissions:
+
+- Create, activate, deactivate and assign application users to the Admin, Analyst or Viewer role.
+- View the application-wide audit dashboard and query activity across users.
+- Review query validation failures, execution outcomes and operational status.
+- Generate SQL previews and execute queries that pass the same SQL policy as every other role.
+- Manage application-level access settings that are explicitly included in the first release.
+
+Restrictions: Admin privileges do not bypass SQL validation, table/column allowlists, query limits or the restricted database account. Do not expose database credentials or unrestricted SQL access through the Admin UI. Protect the initial Admin account with a controlled bootstrap process.
+
+**2. Analyst — Business data analyst / help-desk executive**
+
+The Analyst is the primary business user of the Text-to-SQL workflow. Permissions:
+
+- Sign in through the common login page.
+- Ask business questions in natural language.
+- Generate and preview SQL produced by Phi-3 Mini.
+- Execute approved, server-stored SQL requests within the Analyst's permitted data scope.
+- View their own query history and execution results.
+
+Restrictions: Analysts cannot manage users, change roles, view other users' query history or access the application-wide audit dashboard. Every query remains subject to backend authorization and SQL policy checks.
+
+**3. Viewer — Read-only application user**
+
+The Viewer can explore the query experience without directly executing database queries. Permissions:
+
+- Sign in through the common login page.
+- Submit a natural-language question and generate a SQL preview.
+- View their own query history.
+- View results only when they are produced through an explicitly authorized workflow, such as results shared by an Analyst or Admin.
+
+Restrictions: Viewers cannot execute SQL, manage users, change roles or view other users' history or audit records. The backend must reject direct calls to execution APIs even if a Viewer manually constructs the request.
+
+**Recommended default:** Use Analyst as the normal business-user role, Viewer for users who need preview/history access only, and Admin for a small number of trusted application operators. Do not create an unrestricted Super Admin role in the initial version.
+
 These roles are application-level permissions. They do not replace PostgreSQL permissions. The backend must enforce role checks on every protected API; hiding a button in Angular is only a user-interface convenience, not a security boundary.
 
 ### **18.3 Login and authorization flow**
@@ -2026,7 +2065,65 @@ Required flow:
 
 A request ID is an identifier, not an authorization secret. Always verify the authenticated user's ownership and permission. Use a short expiry and prevent replay where appropriate. If the user edits SQL in a future feature, treat the edited SQL as new untrusted input and run the complete validation and authorization pipeline again.
 
-### **18.7 Minimum security controls for the first release**
+#### **Required API contract**
+
+The browser must never submit SQL as an instruction to execute. The following contract makes that boundary explicit:
+
+**Generate a query preview**
+
+`POST /api/query/generate` — authenticated request body:
+
+```json
+{
+  "question": "Show the top 10 Kolkata customers with balances above 50000"
+}
+```
+
+The backend authenticates the user, checks permission to generate a query, retrieves only the schema allowed for that user, generates SQL, validates the SQL and stores the query request. Example response:
+
+```json
+{
+  "requestId": "server-generated-uuid",
+  "sqlPreview": "SELECT ... LIMIT 10",
+  "status": "READY_FOR_REVIEW",
+  "expiresAt": "2026-12-11T17:00:00Z"
+}
+```
+
+The SQL preview is display-only. The server-side record is the authoritative copy. The response must not contain database credentials or internal authorization data.
+
+**Execute the stored query**
+
+`POST /api/query/execute` — authenticated request body:
+
+```json
+{
+  "requestId": "server-generated-uuid"
+}
+```
+
+There must be no `sql` property in this request. The backend loads the stored query by request ID and authenticated user ID, then checks that it exists, belongs to that user (or is otherwise explicitly shared), has not expired or already been executed, and is still permitted under the user's current role and data-access policy. It then revalidates the stored SQL immediately before execution. Reject missing, expired, foreign-owned, replayed or unauthorized requests with a safe error response.
+
+**Server-side query request record**
+
+Persist at least: `request_id`, `user_id`, `question`, `generated_sql`, `validation_status`, `created_at`, `expires_at`, `execution_status` and `executed_at` (nullable). Treat request IDs as unguessable identifiers, but never use possession of an ID as proof of authorization. For this local first release, PostgreSQL can store these records; Redis is not required.
+
+### **18.7 Multi-layer authorization and SQL execution policy**
+
+Authorization must be checked at every layer. A successful JWT check alone does not grant access to every table or column. Apply these checks in order:
+
+1. **Authentication:** verify the JWT signature, expiry and user identity; reject inactive accounts.
+2. **Application RBAC:** check whether the user's role may generate, execute, view history or administer users. For example, a Viewer may generate a preview but must be rejected by the execute API.
+3. **Data-scope policy:** determine which schemas, tables and columns the authenticated user may access. Do not send disallowed schema details to the LLM, and do not allow the generated SQL to reference them.
+4. **SQL structure validation:** parse the stored SQL and allow only one supported read-only SELECT structure. Check every table and column reference, including references inside joins, subqueries and CTEs if those constructs are enabled. Reject unknown functions and system-catalog access unless explicitly approved.
+5. **Database enforcement:** execute through a least-privilege PostgreSQL account, within a read-only transaction, with a statement timeout and a hard row limit. Database grants/views should reinforce the backend policy rather than replace it.
+6. **Audit:** record the authenticated user, request ID, policy decision and execution outcome. Do not put passwords, JWTs or unnecessary customer data in audit records.
+
+For the first version, define a simple role-to-data policy in backend configuration or database metadata. Example starting policy (adjust to the actual business requirements): Admin and Analyst may access approved customer, account and transaction fields; Viewer may generate previews but cannot execute queries or receive fresh database results. If a Viewer is later allowed to see shared results, authorize the specific shared result separately and apply the same column/PII policy. Do not assume that all three roles should see account balances.
+
+A read-only PostgreSQL role prevents writes but does not by itself prevent a user from reading data they are not authorized to see. Backend table/column policy and PostgreSQL grants or views must work together.
+
+### **18.8 Minimum security controls for the first release**
 
 - Passwords stored as bcrypt hashes; no plaintext credentials.
 - JWT signature, issuer/audience where configured, expiry and role/identity checks.
@@ -2044,7 +2141,7 @@ A request ID is an identifier, not an authorization secret. Always verify the au
 
 A read-only database role prevents writes but does not by itself prevent a user from reading data they are not authorized to see. Enforce role-specific table/column permissions in the backend policy and, where appropriate, separate database roles or views.
 
-### **18.8 Revised implementation phases**
+### **18.9 Revised implementation phases**
 
 | Phase | Deliverable | Completion condition |
 |---|---|---|
@@ -2055,7 +2152,7 @@ A read-only database role prevents writes but does not by itself prevent a user 
 | 5. Audit and history | Server-held query requests, audit records and user-scoped history | Users cannot execute another user's request by guessing or changing an ID |
 | 6. Verification | Positive, negative, authorization and SQL-injection tests | Core scenarios pass for all three roles |
 
-### **18.9 Features deliberately deferred**
+### **18.10 Features deliberately deferred**
 
 Do not add these until the six core features work reliably:
 
@@ -2067,7 +2164,7 @@ Do not add these until the six core features work reliably:
 - PII masking, advanced monitoring and centralized observability.
 - Multi-database support and production deployment hardening.
 
-### **18.10 Updated first-release acceptance checklist**
+### **18.11 Updated first-release acceptance checklist**
 
 - [ ] Start the full Docker Compose application through `http://localhost` (NGINX).
 - [ ] Verify PostgreSQL business tables and the restricted query role.
@@ -2083,3 +2180,552 @@ Do not add these until the six core features work reliably:
 - [ ] Verify audit records are written for successful and rejected execution attempts.
 
 **Definition of done:** The application is a local, enterprise-style learning implementation. It demonstrates authentication, role-based authorization, schema-aware SQL generation, SQL policy validation, restricted database execution and auditability. It is not certified or production-ready for real banking/customer data without a separate security review, threat model, comprehensive SQL policy testing, operational controls and compliance assessment.
+
+---
+
+## **19. Streaming AI response architecture — authoritative implementation**
+
+This section updates the application architecture to support a real-time AI experience. It is the implementation reference for streaming and takes precedence over the earlier non-streaming sample code in Sections 8–10 wherever the two differ. The earlier `/generate` and `/execute` examples explain the basic Text-to-SQL flow; the streaming endpoint below is the integrated target design.
+
+### **19.1 Correct end-to-end architecture**
+
+```text
+                         USER / BROWSER
+                               |
+                               | HTTPS/HTTP POST + Fetch stream
+                               v
+                    ANGULAR 22 FRONTEND
+                    - Login/session UI
+                    - Question and SQL preview
+                    - Results table
+                    - Incremental AI explanation
+                               |
+                               | POST /api/query/stream
+                               | SSE response (text/event-stream)
+                               v
+                    NGINX REVERSE PROXY
+                    - One browser-facing entry point
+                    - Routes / to Angular
+                    - Routes /api/* to Express
+                    - proxy_buffering off for SSE
+                               |
+                               v
+                    NODE.JS + EXPRESS API
+                    - JWT/session authentication
+                    - Admin / Analyst / Viewer RBAC
+                    - Schema retrieval and prompt building
+                    - SQL AST validation and policy checks
+                    - Query request ownership and audit
+                         /             \
+                        /               \
+             HTTP stream to Ollama    SQL connection to PostgreSQL
+                      /                     \
+                     v                       v
+              OLLAMA + PHI-3 MINI       POSTGRESQL 16
+              - Generate SQL            - Restricted query role
+              - Stream explanation      - Read-only transaction
+              - No DB credentials       - Timeout and row cap
+                     \
+                      \  NDJSON tokens / model result
+                       \______________________________
+
+Response path: Ollama -> Node.js -> NGINX -> Angular
+Database path: PostgreSQL -> Node.js -> NGINX -> Angular
+```
+
+**Important connection rule:** Node.js has two separate outbound dependencies: Ollama for model inference and PostgreSQL for approved data access. Ollama never connects directly to PostgreSQL. The LLM does not receive database credentials and cannot execute SQL. Node.js is the only component that validates and executes database queries.
+
+### **19.2 What is streamed, and what must wait for validation?**
+
+Do not forward partially generated SQL to PostgreSQL or treat raw model tokens as approved SQL. A safe sequence is:
+
+1. Angular sends the user's natural-language question to `POST /api/query/stream`.
+2. NGINX forwards the request to Express without buffering the SSE response.
+3. Express authenticates the user, checks the role and data scope, and retrieves the permitted schema.
+4. Node.js calls Ollama to generate one SQL statement. Ollama may return NDJSON chunks, but Node.js collects the complete SQL candidate server-side.
+5. Node.js parses and validates the complete candidate, checks schema/table/column permissions, applies query policy and stores the approved query request server-side.
+6. Only after validation does Node.js send a `sql_preview` SSE event to Angular. The browser receives a preview, not authority to execute arbitrary SQL.
+7. If the user confirms execution and their role permits it, Node.js loads the server-stored query by request ID, verifies ownership/expiry/replay state, revalidates it, and executes it through the restricted PostgreSQL role.
+8. Node.js sends the result table as a structured `results` event.
+9. Node.js can then call Ollama with the question and appropriately minimized query result to generate a business-friendly explanation. That explanation is streamed token-by-token to Angular as `token` events.
+10. Node.js sends `done`, records audit details, and closes the response.
+
+This design provides a responsive interface while ensuring that no partial or unvalidated SQL can be executed. If the user chooses not to execute the preview, the application can stop after the `sql_preview` event and wait for a separate authorized execute request. The first implementation may use a single streaming endpoint for the complete user-confirmed workflow or split preview and execution into separate endpoints; whichever contract is chosen, execution must use the server-stored request ID, never SQL supplied by the browser.
+
+### **19.3 Protocols: Ollama NDJSON versus browser SSE**
+
+These are two different protocols and must not be confused:
+
+| Hop | Protocol | What it carries |
+|---|---|---|
+| Node.js -> Ollama | HTTP response containing NDJSON | One JSON object per line; partial model content and a final marker |
+| Node.js -> Angular through NGINX | Server-Sent Events (SSE) | Named events such as `status`, `sql_preview`, `results`, `token`, `done` and `error` |
+
+A network read chunk is not guaranteed to equal one NDJSON line or one SSE event. A JSON record or SSE frame can be split across multiple TCP/network chunks, and one chunk can contain several records. Always buffer incomplete data and parse complete delimiters.
+
+### **19.4 NGINX configuration for streaming**
+
+Keep the regular frontend and API proxy locations, and add a dedicated streaming location. Example `nginx/nginx.conf` server block:
+
+```nginx
+events {
+    worker_connections 1024;
+}
+
+http {
+    upstream frontend {
+        server frontend:4200;
+    }
+
+    upstream backend {
+        server backend:3000;
+    }
+
+    server {
+        listen 80;
+        server_name localhost;
+
+        location / {
+            proxy_pass http://frontend;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        # SSE endpoint: do not buffer the upstream event stream.
+        location = /api/query/stream {
+            proxy_pass http://backend;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Connection '';
+
+            proxy_buffering off;
+            proxy_cache off;
+            gzip off;
+
+            proxy_read_timeout 300s;
+            proxy_send_timeout 300s;
+        }
+
+        # Other API requests.
+        location /api/ {
+            proxy_pass http://backend;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+        }
+    }
+}
+```
+
+The exact-match streaming location is evaluated ahead of the general `/api/` prefix location. Keep the Express route path aligned with `/api/query/stream`.
+
+**What the NGINX directives mean:**
+
+| Directive | Purpose |
+|---|---|
+| `proxy_buffering off` | Passes upstream response data to the client as it is received instead of collecting the response in NGINX response buffers. |
+| `proxy_cache off` | Prevents caching of the streaming response. |
+| `proxy_http_version 1.1` | Uses HTTP/1.1 for the upstream proxy connection. |
+| `proxy_set_header Connection ''` | Clears the hop-by-hop `Connection` header when proxying upstream. |
+| `gzip off` | Avoids response compression as an extra buffering variable for this SSE location. |
+| `proxy_read_timeout 300s` | Maximum idle interval between successive reads from the upstream backend; it is not a total request-duration limit. |
+| `proxy_send_timeout 300s` | Maximum idle interval between successive writes of the request to the upstream backend; it is not a total request-duration limit. |
+
+`proxy_buffering off` does not make a slow model generate faster. It prevents NGINX from adding response buffering that can delay delivery of chunks already produced by Node.js. Node.js should also send `X-Accel-Buffering: no` as a response header. Do not confuse these proxy timeouts with an application-level model-generation deadline; implement an explicit deadline in Node.js as well.
+
+### **19.5 Node.js: robust Ollama NDJSON parser**
+
+Ollama's `/api/chat` endpoint supports `stream: true`. Its response is NDJSON. The following service example handles records split across arbitrary response chunks, multiple records in one chunk, a final unterminated line, upstream errors and cancellation.
+
+`backend/src/services/ollama.service.js` — streaming helper:
+
+```js
+import { config } from '../config.js';
+
+export async function streamOllamaChat({ messages, signal, onToken }) {
+  const response = await fetch(`${config.ollamaUrl}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: config.model,
+      messages,
+      stream: true,
+      options: {
+        temperature: 0,
+        num_ctx: 4096
+      }
+    }),
+    signal
+  });
+
+  if (!response.ok) {
+    const details = await response.text().catch(() => '');
+    throw new Error(`Ollama request failed (${response.status}): ${details}`);
+  }
+
+  if (!response.body) {
+    throw new Error('Ollama response did not contain a stream');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let completeText = '';
+
+  function processLine(line) {
+    const trimmed = line.trim();
+    if (!trimmed) return null;
+
+    const record = JSON.parse(trimmed);
+    if (record.error) throw new Error(record.error);
+
+    const token = record.message?.content ?? '';
+    if (token) {
+      completeText += token;
+      onToken?.(token);
+    }
+
+    return record.done === true;
+  }
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) processLine(buffer);
+
+    return completeText.trim();
+  } finally {
+    reader.releaseLock();
+  }
+}
+```
+
+For SQL generation, call the helper without forwarding tokens to the browser, collect the complete candidate, then validate it before sending the preview. For the natural-language explanation, pass an `onToken` callback that emits SSE token events. This separation prevents the UI from presenting an unvalidated SQL fragment as an executable query.
+
+### **19.6 Node.js: SSE response format and route lifecycle**
+
+SSE is a UTF-8 text response with `Content-Type: text/event-stream`. Each event has an optional event name, a `data:` field, and a blank line terminator. Example:
+
+```text
+event: status
+data: {"message":"Generating SQL"}
+
+event: sql_preview
+data: {"requestId":"...","sql":"SELECT ...","status":"READY_FOR_REVIEW"}
+
+event: token
+data: {"text":"The top customers are"}
+
+event: done
+data: {"requestId":"..."}
+
+```
+
+A reusable sender:
+
+```js
+function sendSse(res, event, payload) {
+  if (res.writableEnded) return;
+  res.write(`event: ${event}\n`);
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+```
+
+Route lifecycle pattern for `POST /api/query/stream`:
+
+```js
+router.post('/stream', requireAuth, requirePermission('query:generate'), async (req, res, next) => {
+  const controller = new AbortController();
+  let clientDisconnected = false;
+
+  const abortOnDisconnect = () => {
+    if (!res.writableEnded) {
+      clientDisconnected = true;
+      controller.abort(new Error('Browser disconnected'));
+    }
+  };
+
+  res.on('close', abortOnDisconnect);
+
+  res.status(200);
+  res.set({
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  res.flushHeaders();
+
+  // SSE comment heartbeat; comments do not create application events.
+  const heartbeat = setInterval(() => {
+    if (!res.writableEnded) res.write(': keep-alive\n\n');
+  }, 15000);
+
+  try {
+    const question = req.body?.question?.trim();
+    if (!question || question.length > 1000) {
+      sendSse(res, 'error', { code: 'INVALID_QUESTION' });
+      return res.end();
+    }
+
+    // 1. Authenticate/authorize (middleware), resolve the user's data scope.
+    // 2. Retrieve only the schema allowed for this user.
+    // 3. Generate the complete SQL candidate with streamOllamaChat().
+    //    Do not send partial SQL tokens to the browser as executable SQL.
+    // 4. Validate AST, schema/table/column policy and row limit.
+    // 5. Persist the approved SQL with user ID, request ID and expiry.
+    // 6. Send sql_preview only after successful validation.
+    // 7. If this endpoint includes execution, require explicit confirmation
+    //    and re-check ownership, role, expiry, replay state and SQL policy.
+    // 8. Execute via the restricted PostgreSQL role and send results.
+    // 9. Stream the generated business explanation as `token` events.
+
+    sendSse(res, 'status', { message: 'Request accepted' });
+    // Implement the ordered workflow above using existing project services.
+    sendSse(res, 'done', { status: 'COMPLETED' });
+  } catch (error) {
+    if (!clientDisconnected && !res.writableEnded) {
+      sendSse(res, 'error', { code: 'STREAM_FAILED', message: 'The request could not be completed' });
+    }
+  } finally {
+    clearInterval(heartbeat);
+    res.off('close', abortOnDisconnect);
+    if (!res.writableEnded) res.end();
+  }
+});
+```
+
+This route is a lifecycle/template, not a complete drop-in replacement for the existing router: connect the marked steps to the existing schema, prompt, SQL validator, query-request, database and audit services. Keep `requireAuth` and `requirePermission` as real backend middleware; never rely on Angular route guards alone. In a production implementation, use a central error/audit path and ensure audit records are written for success, rejection, timeout and cancellation where appropriate.
+
+**Disconnect handling:** when the browser closes the stream, Node.js should abort the in-flight Ollama fetch and stop work that has not yet executed. If PostgreSQL execution has already started, cancellation must also be propagated to the database query (for example, by using a cancellable database request/client strategy); aborting the Ollama fetch alone does not cancel a PostgreSQL statement.
+
+**Heartbeat:** the `: keep-alive` line is an SSE comment. It keeps idle intermediaries from closing a quiet stream but is ignored by the browser's event parser. Clear the heartbeat timer in `finally`.
+
+### **19.7 Angular 22: POST + Fetch + ReadableStream**
+
+The browser's native `EventSource` API is GET-oriented and does not support sending the JSON POST body needed for a natural-language banking question. Use `fetch()` with a POST body and read `response.body` as a `ReadableStream`. Keep the same-origin URL `/api/query/stream`; NGINX routes it to Express.
+
+`frontend/src/app/query.service.ts` — SSE parser example:
+
+```ts
+export type StreamEvent =
+  | { type: 'status'; data: { message: string } }
+  | { type: 'sql_preview'; data: { requestId: string; sql: string; status: string } }
+  | { type: 'results'; data: unknown }
+  | { type: 'token'; data: { text: string } }
+  | { type: 'done'; data: { status: string } }
+  | { type: 'error'; data: { code: string; message?: string } };
+
+export async function streamQuery(
+  question: string,
+  signal: AbortSignal,
+  onEvent: (event: StreamEvent) => void
+): Promise<void> {
+  const response = await fetch('/api/query/stream', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+    signal
+  });
+
+  if (!response.ok) {
+    const message = await response.text().catch(() => '');
+    throw new Error(`Request failed (${response.status}): ${message}`);
+  }
+
+  if (!response.body) throw new Error('Streaming response is unavailable');
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  function dispatchFrame(frame: string) {
+    let eventName = 'message';
+    const dataLines: string[] = [];
+
+    for (const line of frame.split(/\r?\n/)) {
+      if (!line || line.startsWith(':')) continue; // Ignore blank/comment lines.
+      if (line.startsWith('event:')) eventName = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    }
+
+    if (!dataLines.length) return;
+    const data = JSON.parse(dataLines.join('\n'));
+    onEvent({ type: eventName, data } as StreamEvent);
+  }
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? '';
+      for (const frame of frames) dispatchFrame(frame);
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) dispatchFrame(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+}
+```
+
+Use the function from an Angular service/component and keep an `AbortController` for the active request:
+
+```ts
+private activeController?: AbortController;
+
+async ask(question: string) {
+  this.activeController?.abort();
+  const controller = new AbortController();
+  this.activeController = controller;
+  this.loading = true;
+  this.error = '';
+  this.explanation = '';
+
+  try {
+    await streamQuery(question, controller.signal, event => {
+      switch (event.type) {
+        case 'status':
+          this.status = event.data.message;
+          break;
+        case 'sql_preview':
+          this.requestId = event.data.requestId;
+          this.generatedSQL = event.data.sql;
+          break;
+        case 'results':
+          this.result = event.data;
+          break;
+        case 'token':
+          this.explanation += event.data.text;
+          break;
+        case 'error':
+          this.error = event.data.message ?? event.data.code;
+          break;
+        case 'done':
+          this.status = 'Completed';
+          break;
+      }
+    });
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'AbortError')) {
+      this.error = 'The request could not be completed.';
+    }
+  } finally {
+    if (this.activeController === controller) {
+      this.activeController = undefined;
+      this.loading = false;
+    }
+  }
+}
+
+cancel() {
+  this.activeController?.abort();
+}
+```
+
+This is an illustrative component method; declare the corresponding component properties and adapt the event data interfaces to the exact API response contract. If cookie-based authentication is used, configure CSRF protection for state-changing POST requests. If bearer tokens are used instead, add the Authorization header through a carefully managed authentication service and document the browser token-storage risk. Do not place JWTs in URLs.
+
+### **19.8 Streaming event contract**
+
+Use a small, stable set of event types. The server should send JSON in every `data:` payload, including errors.
+
+| Event | When sent | Example payload |
+|---|---|---|
+| `status` | Work begins or changes stage | `{"message":"Generating SQL"}` |
+| `sql_preview` | Complete SQL has passed validation and has been stored | `{"requestId":"...","sql":"SELECT ...","status":"READY_FOR_REVIEW"}` |
+| `results` | Authorized SQL execution has completed | `{"columns":["customer_name","balance"],"rows":[],"rowCount":0,"executionMs":12}` |
+| `token` | Each explanation fragment arrives from Ollama | `{"text":"The highest balance is"}` |
+| `done` | The workflow completed normally | `{"status":"COMPLETED"}` |
+| `error` | A safe, user-displayable failure occurred | `{"code":"QUERY_NOT_ALLOWED","message":"The request could not be completed"}` |
+
+Do not stream database credentials, raw stack traces, internal SQL parser details or unnecessary personal/customer data. The SQL preview itself should be returned only to a user authorized to see it. Keep the authoritative query in server-side storage and execute by request ID after ownership, expiry, role and policy checks.
+
+### **19.9 Timeouts, cancellation and failure handling**
+
+| Control | Where | Required behavior |
+|---|---|---|
+| Request validation | Express | Validate question type/length and JSON body size before model calls. |
+| Authentication/RBAC | Express | Reject unauthenticated users and roles without the required permission before retrieving schema or calling Ollama. |
+| Model deadline | Node.js | Apply an explicit generation deadline with `AbortController`; do not rely only on NGINX timeouts. |
+| Upstream cancellation | Node.js | Abort Ollama fetch when the client disconnects or cancels. |
+| Database timeout | PostgreSQL | Set `statement_timeout` and enforce a hard row limit. |
+| Database cancellation | Node.js/PostgreSQL | Propagate cancellation if the client disconnects during SQL execution; Ollama cancellation does not stop PostgreSQL. |
+| NGINX read timeout | NGINX | Ensure the maximum idle interval is longer than the expected heartbeat interval. It is an idle timeout, not a total-duration cap. |
+| SSE heartbeat | Node.js | Send a comment heartbeat periodically while the stream is open. |
+| Error contract | Node.js | Send a safe `error` event if headers have already been sent; use normal HTTP status/error responses before starting SSE. |
+| Audit | Node.js/PostgreSQL | Record success, rejection, failure, timeout and cancellation without storing tokens or unnecessary sensitive data. |
+
+Once the server has sent the SSE headers, it cannot change the HTTP status code. Validate the request and perform initial authentication/authorization before committing to a successful SSE response whenever possible. After the stream starts, communicate failures through an `error` event and close cleanly.
+
+### **19.10 Docker Compose and network responsibilities**
+
+The existing Compose services remain appropriate for the local 16 GB RAM implementation:
+
+- `nginx` is the only service publishing a host port (`80:80`).
+- `frontend` serves the Angular app on the private Compose network.
+- `backend` exposes Express on port `3000` to the private Compose network.
+- `ollama` exposes its API on port `11434` to the private Compose network only.
+- `postgres` exposes port `5432` to the private Compose network only.
+- `model-init` downloads Phi-3 Mini into the persistent Ollama volume and exits.
+
+The backend independently connects to `http://ollama:11434` and `postgres:5432` using Compose service DNS. NGINX does not proxy directly to Ollama or PostgreSQL. Angular must never connect directly to either service. No Redis, Kafka, Qdrant or separate worker is required for this first streaming implementation.
+
+### **19.11 Updated implementation phases**
+
+| Phase | Deliverable | Completion condition |
+|---|---|---|
+| 1. Foundation | Angular 22, Express, PostgreSQL, Ollama, NGINX and Compose | Containers start and private service-to-service connections work |
+| 2. Core Text-to-SQL | Schema retrieval, Phi-3 generation, AST validation and server-stored query requests | Valid SQL preview is produced only after validation |
+| 3. Secure execution | JWT/RBAC, ownership checks, read-only DB role, timeout and hard row limit | Only permitted users can execute their own approved, unexpired request |
+| 4. SSE backend | NDJSON parser, SSE event sender, heartbeat and cancellation | Node emits correctly framed events and handles chunk boundaries/disconnects |
+| 5. NGINX streaming | Dedicated stream location, buffering/cache disabled and suitable idle timeouts | Browser receives events incrementally rather than after the whole response |
+| 6. Angular streaming | Fetch POST, ReadableStream parser, live status/results/explanation and cancel action | UI updates incrementally and can cancel an active stream |
+| 7. Verification | Protocol, authorization, SQL policy, timeout, disconnect and audit tests | Positive and negative test cases pass; no partial SQL is executable |
+
+### **19.12 Updated acceptance checklist**
+
+- [ ] NGINX routes `/` to Angular and `/api/*` to Express.
+- [ ] NGINX has a dedicated SSE location with `proxy_buffering off` and `proxy_cache off`.
+- [ ] Node.js can call Ollama and PostgreSQL independently over the private Compose network.
+- [ ] Ollama NDJSON is parsed correctly when records are split across network chunks or multiple records arrive in one chunk.
+- [ ] Node.js converts backend progress and model output into valid SSE events terminated by a blank line.
+- [ ] Angular sends the question using POST + Fetch and parses SSE frames across arbitrary browser chunks.
+- [ ] No partial SQL token is exposed as approved or sent to PostgreSQL.
+- [ ] SQL is validated and stored server-side before preview or execution.
+- [ ] Execution uses only the authenticated user's server-stored request ID; the browser does not submit executable SQL.
+- [ ] Admin, Analyst and Viewer permissions are enforced by Express, not only by Angular.
+- [ ] Results and explanation events contain only data the authenticated user is authorized to see.
+- [ ] Browser cancellation aborts the upstream Ollama request and stops any work that has not yet executed.
+- [ ] Database query cancellation is handled separately if a PostgreSQL statement is already running.
+- [ ] SSE heartbeat, model deadline, database statement timeout and NGINX idle timeouts are configured and tested.
+- [ ] Errors after SSE starts are sent as safe `error` events; sensitive details are not exposed.
+- [ ] Audit records cover successful, rejected, failed, timed-out and cancelled requests as appropriate.
+- [ ] Only NGINX is published to the Windows host; PostgreSQL and Ollama remain private.
+
+**Final architecture decision:** For this local learning project, implement Angular 22 → NGINX → Node.js/Express. Node.js connects separately to Ollama Phi-3 Mini and PostgreSQL. Ollama streams NDJSON to Node.js; Node.js parses it and emits SSE to Angular through NGINX with response buffering disabled. PostgreSQL is accessed only by Node.js, and all generated SQL must pass the full server-side authorization and validation pipeline before execution. This remains an enterprise-style learning implementation, not a certified production banking system.
+
