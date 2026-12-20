@@ -1,3 +1,21 @@
+## **Version 3 — What changed**
+
+1. **Corrected architecture:** Angular 22 → NGINX → Node.js/Express, with separate Node.js connections to Ollama Phi-3 and PostgreSQL. Ollama never connects to PostgreSQL.
+2. **Streaming architecture:** Ollama NDJSON → Node.js parsing → SSE → NGINX → Angular.
+3. **NGINX configuration:** `proxy_buffering off`, `proxy_cache off`, streaming timeouts and `X-Accel-Buffering`.
+4. **Backend implementation:** NDJSON parsing, SSE event handling, heartbeat and cancellation.
+5. **Angular implementation:** POST + Fetch API + ReadableStream with incremental event parsing.
+6. **Banking security:** JWT, Admin/Analyst/Viewer RBAC, SQL validation, server-stored query requests and read-only execution.
+7. **Failure handling:** Model timeouts, database timeouts, disconnect handling and audit logging.
+8. **Updated implementation phases and acceptance checklist.**
+
+> **Important design decision:** SQL is collected and validated completely before it can be executed. The application streams the business-friendly explanation incrementally, without allowing partially generated SQL to bypass security checks.
+
+See Section 19 for the authoritative streaming implementation; it takes precedence over the earlier non-streaming samples in Sections 8–10.
+
+---
+
+
 # **Advanced Enterprise Text-to-SQL AI Platform**
 
 We will upgrade the beginner MVP into an enterprise-style application using Angular 22, Node.js, Ollama Phi-3 Mini, PostgreSQL and Docker Compose.
